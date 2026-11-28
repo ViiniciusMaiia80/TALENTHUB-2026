@@ -7,9 +7,13 @@ O TalentHub conecta estudantes universitários e empresas por meio de desafios p
 - Cadastro e autenticação de estudantes e empresas.
 - Exploração, busca e filtragem de desafios.
 - Publicação e gerenciamento de desafios por empresas.
-- Participação de estudantes e envio de entregas.
+- Participação de estudantes durante a janela de inscrição e envio de links de entrega.
 - Avaliação de entregas com nota e feedback.
-- Emissão de reconhecimentos e envio de oportunidades profissionais.
+- Notificações internas de feedback e convites profissionais.
+- Reconhecimento automático a partir de nota 7,00 (70%).
+- Busca de perfis estudantis com autorização explícita de visibilidade.
+- Histórico com data limite, pontualidade e evolução mensal.
+- Limite de convites pendentes por plano: Gratuito (3), Profissional (15) e Corporativo (50).
 - Painéis e edição de perfil específicos para cada tipo de conta.
 
 ## Tecnologias
@@ -77,6 +81,19 @@ npm run build
 
 Os arquivos compilados são gerados no diretório `dist/`. Para visualizar esse build localmente, use `npm run preview`.
 
+### Execução com Docker
+
+Com Docker Compose instalado, inicie PostgreSQL, Django e Vite:
+
+```bash
+docker compose up --build
+```
+
+O ambiente local ficará disponível em `http://localhost:5173`, com a API em
+`http://localhost:8000`. O Compose usa credenciais exclusivamente locais de
+desenvolvimento; substitua-as e configure segredos próprios antes de qualquer
+implantação. Os dados PostgreSQL ficam no volume `talenthub-postgres`.
+
 ## Testes
 
 Execute os testes do backend com:
@@ -86,6 +103,21 @@ python manage.py test
 ```
 
 Os testes do backend cobrem regras de domínio e os fluxos integrados da API. Os testes do frontend validam a camada HTTP, incluindo o evento Observer de sessão expirada. O smoke test de sistema inicia Django e Vite e valida a comunicação HTTP do frontend com a API pelo proxy.
+
+O teste de carga opcional envia 50 solicitações simultâneas à API local e
+verifica p95 de até 1 segundo, sem exceder o limite de requisições anônimas.
+Ele não deve ser executado contra produção:
+
+```bash
+npm run test:load
+```
+
+O teste automatizado de carga não substitui uma auditoria independente,
+avaliação com pessoas ou validação de acessibilidade por tecnologias assistivas.
+Na validação local isolada, 50 solicitações simultâneas contra 100 desafios
+sintéticos apresentaram p95 de 205,2 ms com Gunicorn (4 workers, 16 threads)
+e SQLite temporário. Esse resultado não é uma medição PostgreSQL nem de
+produção; repita o teste no ambiente implantado com dados representativos.
 
 O GitHub Actions executa o Ruff, a checagem do Django, testes unitários e integrados com PostgreSQL, ESLint, testes unitários do frontend, build e smoke test de conectividade em pushes e pull requests para `main` e `develop`.
 
@@ -102,6 +134,7 @@ npm test
 npm run build
 python manage.py migrate
 npm run test:system
+npm run test:load
 ```
 
 ## API
@@ -117,16 +150,25 @@ Todos os endpoints da API usam o prefixo `/api/` e trabalham com JSON. As rotas 
 | `GET` | `/api/auth/me/` | Retorna os dados da conta autenticada. |
 | `GET`, `PATCH` | `/api/profile/` | Consulta ou atualiza o próprio perfil. |
 | `GET` | `/api/dashboard/` | Retorna indicadores de acordo com o perfil. |
+| `GET` | `/api/notifications/` | Lista notificações do estudante autenticado. |
+| `POST` | `/api/notifications/{id}/read/` | Marca notificação própria como lida. |
+| `GET` | `/api/talents/?q=&area=&competencia=` | Busca perfis públicos; exclusivo para empresas. |
+| `POST` | `/api/talents/{id}/interest/` | Envia convite a estudante com perfil público. |
 | `GET`, `POST` | `/api/challenges/` | Lista desafios ou publica um desafio como empresa. |
 | `GET`, `PATCH`, `DELETE` | `/api/challenges/{id}/` | Consulta ou gerencia um desafio próprio. |
 | `POST` | `/api/challenges/{id}/participate/` | Inicia uma participação como estudante. |
 | `GET` | `/api/participations/` | Lista participações relacionadas à conta. |
 | `POST` | `/api/participations/{id}/submit/` | Envia uma entrega (`entrega_url`) como estudante. |
-| `POST` | `/api/participations/{id}/evaluate/` | Avalia uma entrega como empresa (`nota` de 0 a 10, `feedback` e reconhecimento opcional). |
+| `POST` | `/api/participations/{id}/evaluate/` | Avalia após a data limite (`nota` de 0 a 10, `feedback`; reconhecimento automático a partir de 7,00). |
 | `POST` | `/api/participations/{id}/interest/` | Envia uma oportunidade profissional relativa à participação. |
 | `GET` | `/api/recognitions/` | Lista reconhecimentos do estudante. |
 | `GET` | `/api/opportunities/` | Lista oportunidades enviadas ou recebidas. |
 | `POST` | `/api/opportunities/{id}/respond/` | Responde a uma oportunidade com `Aceito` ou `Recusado`. |
+
+O campo `perfil_publico` no perfil estudantil é falso por padrão e controla a
+listagem empresarial. Desafios aceitam participação até a data de encerramento,
+calculada como publicação + duração em dias. Notas abaixo de 7,00 não recebem
+reconhecimento. O plano empresarial é administrado pelo Django Admin.
 
 A listagem de desafios aceita os filtros `q`, `area`, `nivel`, `tecnologia`, `prazo` (em dias) e `empresa`. Um desafio pode ser publicado com um corpo semelhante a:
 

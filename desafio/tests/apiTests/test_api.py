@@ -1,15 +1,25 @@
+from datetime import timedelta
+
+from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from desafio.models import (
     Avaliacao,
+    Desafio,
     Interesseprofissional,
+    Participacao,
     Reconhecimento,
     Usuario,
 )
+from desafio.api_views import limite_convites
 
 
 class TalentHubApiTestCase(APITestCase):
     password = 'Projeto@2026Forte'
+
+    def setUp(self):
+        cache.clear()
 
     def cadastrar_estudante(self, email='estudante@example.com'):
         response = self.client.post(
@@ -84,6 +94,27 @@ class TalentHubApiTestCase(APITestCase):
             self.password,
         )
 
+    def test_company_can_load_empty_dashboard_after_login(self):
+        self.cadastrar_empresa()
+        self.client.credentials()
+        login = self.client.post(
+            '/api/auth/login/',
+            {'email': 'empresa@example.com', 'senha': self.password},
+            format='json',
+        )
+        self.assertEqual(login.status_code, 200, login.data)
+        self.assertEqual(login.data['usuario']['tipo_perfil'], 'empresa')
+
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {login.data['token']}"
+        )
+        dashboard = self.client.get('/api/dashboard/')
+
+        self.assertEqual(dashboard.status_code, 200, dashboard.data)
+        self.assertEqual(dashboard.data['indicadores']['desafios_publicados'], 0)
+        self.assertEqual(dashboard.data['desafios'], [])
+        self.assertEqual(dashboard.data['entregas_pendentes'], [])
+
     def test_complete_student_company_challenge_workflow(self):
         company_token = self.cadastrar_empresa()
         challenge_id = self.publicar_desafio(company_token)
@@ -119,6 +150,9 @@ class TalentHubApiTestCase(APITestCase):
         self.assertEqual(submission.data['status'], 'Submetido')
 
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {company_token}')
+        challenge = Desafio.objects.get(pk=challenge_id)
+        challenge.data_encerramento = timezone.now() - timedelta(seconds=1)
+        challenge.save(update_fields=('data_encerramento',))
         evaluation = self.client.post(
             f'/api/participations/{participation_id}/evaluate/',
             {
@@ -208,3 +242,172 @@ class TalentHubApiTestCase(APITestCase):
             format='json',
         )
         self.assertEqual(response.status_code, 404)
+
+    def test_deadline_closes_enrollment_and_delays_evaluation(self):
+        company_token = self.cadastrar_empresa()
+        challenge_id = self.publicar_desafio(company_token)
+        student_token = self.cadastrar_estudante()
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {student_token}')
+        enrollment = self.client.post(
+            f'/api/challenges/{challenge_id}/participate/',
+            {},
+            format='json',
+        )
+        self.assertEqual(enrollment.status_code, 201, enrollment.data)
+        participation_id = enrollment.data['id']
+        submission = self.client.post(
+            f'/api/participations/{participation_id}/submit/',
+            {'entrega_url': 'https://github.com/aluno/dashboard'},
+            format='json',
+        )
+        self.assertEqual(submission.status_code, 200, submission.data)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {company_token}')
+        too_early = self.client.post(
+            f'/api/participations/{participation_id}/evaluate/',
+            {'nota': '8.00', 'feedback': 'Feedback antes do prazo.'},
+            format='json',
+        )
+        self.assertEqual(too_early.status_code, 400)
+        challenge = Desafio.objects.get(pk=challenge_id)
+        challenge.data_encerramento = timezone.now() - timedelta(seconds=1)
+        challenge.save(update_fields=('data_encerramento',))
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.cadastrar_estudante("novo@example.com")}')
+        closed_enrollment = self.client.post(
+            f'/api/challenges/{challenge_id}/participate/',
+            {},
+            format='json',
+        )
+        self.assertEqual(closed_enrollment.status_code, 400)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {company_token}')
+        evaluation = self.client.post(
+            f'/api/participations/{participation_id}/evaluate/',
+            {'nota': '8.00', 'feedback': 'Avaliação após o prazo.'},
+            format='json',
+        )
+        self.assertEqual(evaluation.status_code, 200, evaluation.data)
+
+    def test_recognition_threshold_and_feedback_notification(self):
+        company_token = self.cadastrar_empresa()
+        challenge_id = self.publicar_desafio(company_token)
+        challenge = Desafio.objects.get(pk=challenge_id)
+        participants = []
+        for index, score in enumerate(('6.99', '7.00')):
+            student_token = self.cadastrar_estudante(f'estudante-{index}@example.com')
+            self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {student_token}')
+            enrollment = self.client.post(
+                f'/api/challenges/{challenge_id}/participate/',
+                {},
+                format='json',
+            )
+            participation_id = enrollment.data['id']
+            submission = self.client.post(
+                f'/api/participations/{participation_id}/submit/',
+                {'entrega_url': f'https://github.com/aluno/projeto-{index}'},
+                format='json',
+            )
+            self.assertEqual(submission.status_code, 200, submission.data)
+            participants.append((student_token, participation_id, score))
+
+        challenge.data_encerramento = timezone.now() - timedelta(seconds=1)
+        challenge.save(update_fields=('data_encerramento',))
+        deadline = timezone.now() - timedelta(days=1)
+        challenge.data_encerramento = deadline
+        challenge.save(update_fields=('data_encerramento',))
+        for index, (student_token, participation_id, score) in enumerate(participants):
+            participation = Participacao.objects.get(pk=participation_id)
+            participation.data_entrega = timezone.now() - timedelta(
+                days=2 if index == 0 else 0,
+                hours=0 if index == 0 else 12,
+            )
+            participation.save(update_fields=('data_entrega',))
+            self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {company_token}')
+            evaluation = self.client.post(
+                f'/api/participations/{participation_id}/evaluate/',
+                {'nota': score, 'feedback': f'Feedback da nota {score}.'},
+                format='json',
+            )
+            self.assertEqual(evaluation.status_code, 200, evaluation.data)
+            self.assertEqual(
+                Reconhecimento.objects.filter(participacao_id=participation_id).count(),
+                1 if score == '7.00' else 0,
+            )
+
+            self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {student_token}')
+            notifications = self.client.get('/api/notifications/')
+            self.assertEqual(notifications.status_code, 200, notifications.data)
+            self.assertEqual(len(notifications.data), 1)
+            self.assertIn('Feedback recebido', notifications.data[0]['titulo'])
+            if index == 0:
+                student_dashboard = self.client.get('/api/dashboard/')
+                self.assertEqual(
+                    student_dashboard.data['indicadores']['entregas_no_prazo'],
+                    1,
+                )
+                self.assertEqual(
+                    student_dashboard.data['indicadores']['entregas_atrasadas'],
+                    0,
+                )
+            else:
+                student_dashboard = self.client.get('/api/dashboard/')
+                self.assertEqual(
+                    student_dashboard.data['indicadores']['entregas_no_prazo'],
+                    0,
+                )
+                self.assertEqual(
+                    student_dashboard.data['indicadores']['entregas_atrasadas'],
+                    1,
+                )
+
+    def test_company_plan_invitation_limits_match_article(self):
+        self.assertEqual(limite_convites('Gratuito'), 3)
+        self.assertEqual(limite_convites('Profissional'), 15)
+        self.assertEqual(limite_convites('Corporativo'), 50)
+
+    def test_public_profile_search_invites_and_free_plan_limit(self):
+        company_token = self.cadastrar_empresa()
+        student_tokens = []
+        profiles = []
+        for index in range(4):
+            token = self.cadastrar_estudante(f'public-{index}@example.com')
+            student_tokens.append(token)
+            usuario = Usuario.objects.get(email=f'public-{index}@example.com')
+            profile = usuario.perfilestudante
+            profile.perfil_publico = index != 3
+            profile.save(update_fields=('perfil_publico',))
+            profiles.append(profile)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {company_token}')
+        search = self.client.get('/api/talents/?area=Dados&competencia=Python')
+        self.assertEqual(search.status_code, 200, search.data)
+        self.assertEqual(len(search.data), 3)
+        self.assertNotIn('public-3@example.com', str(search.data))
+
+        for profile in profiles[:3]:
+            invitation = self.client.post(
+                f'/api/talents/{profile.id}/interest/',
+                {'mensagem': 'Vamos conversar sobre uma oportunidade.'},
+                format='json',
+            )
+            self.assertEqual(invitation.status_code, 201, invitation.data)
+
+        over_limit = self.client.post(
+            f'/api/talents/{profiles[0].id}/interest/',
+            {'mensagem': 'Convite duplicado.'},
+            format='json',
+        )
+        self.assertEqual(over_limit.status_code, 400)
+        self.assertIn('convites pendentes', str(over_limit.data).lower())
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {student_tokens[0]}')
+        invitations = self.client.get('/api/opportunities/')
+        self.assertEqual(invitations.status_code, 200, invitations.data)
+        self.assertEqual(len(invitations.data), 1)
+        response = self.client.post(
+            f"/api/opportunities/{invitations.data[0]['id']}/respond/",
+            {'resposta': 'Aceito'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.data)

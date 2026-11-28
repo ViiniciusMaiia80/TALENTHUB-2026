@@ -13,6 +13,7 @@ function response(data, status = 200) {
 
 describe('cliente HTTP da API', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -63,5 +64,50 @@ describe('cliente HTTP da API', () => {
       statusCode: 0,
       message: 'Não foi possível conectar ao servidor. Verifique se o backend Django está rodando.',
     });
+  });
+
+  it('encerra uma requisição que não responde em tempo razoável', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        const error = new Error('Request aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    })));
+
+    const request = api('/auth/me/');
+    const assertion = expect(request).rejects.toMatchObject({
+      name: 'ApiError',
+      statusCode: 0,
+      message: 'O servidor demorou para responder. Verifique a conexão e tente novamente.',
+    });
+    await vi.advanceTimersByTimeAsync(15000);
+    await assertion;
+  });
+
+  it('mantém o timeout ativo enquanto lê o corpo da resposta', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((url, { signal }) => Promise.resolve({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: vi.fn(() => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          const error = new Error('Response body aborted');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      })),
+    })));
+
+    const request = api('/auth/me/');
+    const assertion = expect(request).rejects.toMatchObject({
+      name: 'ApiError',
+      statusCode: 0,
+      message: 'O servidor demorou para responder. Verifique a conexão e tente novamente.',
+    });
+    await vi.advanceTimersByTimeAsync(15000);
+    await assertion;
   });
 });

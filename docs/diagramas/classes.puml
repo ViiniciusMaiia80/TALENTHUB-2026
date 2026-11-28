@@ -1,0 +1,172 @@
+@startuml
+title TalentHub — Diagrama de classes (implementação atual)
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "Modelos persistidos (Django ORM)" {
+  class Usuario {
+    +id: UUID
+    +nome: string
+    +email: string <<unique>>
+    +senha_hash: text
+  }
+
+  class Perfilestudante {
+    +id: UUID
+    +curso: string
+    +instituicao: string
+    +biografia: text
+    +competencias: string [opcional]
+    +area_interesse: string
+    +perfil_publico: boolean [default false]
+  }
+
+  class Empresa {
+    +id: UUID
+    +cnpj: string [opcional, unique]
+    +razao_social: string
+    +descricao: text
+    +contato: text [opcional]
+    +area_atuacao: string
+    +plano: Gratuito | Profissional | Corporativo
+  }
+
+  class TokenAutenticacao {
+    +id: UUID
+    +chave_hash: string <<unique>>
+    +criado_em: datetime
+  }
+
+  class Desafio {
+    +id: UUID
+    +titulo: string
+    +descricao: text
+    +area: text
+    +prazo: integer [dias]
+    +data_publicacao: datetime
+    +data_encerramento: datetime
+    +tecnologias: text
+    +objetivo: text
+    +requisitos: text
+    +entregaveis: text
+    +criterios_avaliativos: text
+  }
+
+  class Participacao {
+    +id: UUID
+    +data_adesao: datetime
+    +data_entrega: datetime [opcional]
+    +entrega_url: text [opcional]
+  }
+
+  class Avaliacao {
+    +id: UUID
+    +nota: decimal
+    +feedback: text
+    +data_avaliacao: datetime
+  }
+
+  class Reconhecimento {
+    +id: UUID
+    +tipo: string [opcional]
+    +data_emissao: datetime [opcional]
+    +feedback: text
+    +competencias: string [opcional]
+  }
+
+  class Interesseprofissional {
+    +id: UUID
+    +mensagem: text
+    +data_envio: datetime [opcional]
+    +estudante: Perfilestudante [opcional]
+    +participacao: Participacao [opcional]
+  }
+
+  class Notificacao {
+    +id: UUID
+    +titulo: string
+    +mensagem: text
+    +criada_em: datetime
+    +lida_em: datetime [opcional]
+  }
+
+  class Niveis {
+    +nivel: string
+  }
+
+  class Statusentrega {
+    +status: string
+  }
+
+  class Listreconhecimento {
+    +item: string [opcional, unique]
+  }
+}
+
+package "Regras de estado (domínio)" {
+  abstract class ParticipacaoState {
+    +enviar_entrega(participacao, url)
+    +avaliar(participacao, nota, feedback)
+  }
+  class InscritoState
+  class SubmetidoState
+  class AvaliadoState
+  class ParticipacaoContext {
+    -participacao: Participacao
+    -_state: ParticipacaoState
+    +enviar_entrega(url)
+    +avaliar(nota, feedback)
+  }
+
+  ParticipacaoState <|-- InscritoState
+  ParticipacaoState <|-- SubmetidoState
+  ParticipacaoState <|-- AvaliadoState
+  ParticipacaoContext o--> ParticipacaoState : estado atual
+}
+
+Usuario "1" -- "0..1" Perfilestudante : perfil
+Usuario "1" -- "0..1" Empresa : perfil
+Usuario "1" -- "0..*" TokenAutenticacao : tokens
+
+Empresa "1" -- "0..*" Desafio : publica
+Empresa "1" -- "0..*" Participacao : empresa da participação
+Perfilestudante "1" -- "0..*" Participacao : estudante
+Desafio "1" -- "0..*" Participacao : recebe
+
+Niveis "1" -- "0..*" Desafio : nível
+Statusentrega "1" -- "0..*" Desafio : status
+Statusentrega "1" -- "0..*" Participacao : status
+Statusentrega "1" -- "0..*" Interesseprofissional : status
+
+Participacao "1" -- "0..1" Avaliacao : avaliação
+Participacao "1" -- "0..*" Reconhecimento : reconhecimentos
+Empresa "1" -- "0..*" Interesseprofissional : envia
+Perfilestudante "1" -- "0..*" Interesseprofissional : recebe
+Participacao "0..1" -- "0..*" Interesseprofissional : contexto opcional
+Usuario "1" -- "0..*" Notificacao : recebe
+Participacao "0..1" -- "0..*" Notificacao : contexto opcional
+
+note right of Participacao
+  Restrição no banco:
+  estudante + desafio são únicos.
+end note
+
+note right of Interesseprofissional
+  Convites podem ser originados por perfil público
+  ou participação avaliada. O plano limita convites
+  pendentes: Gratuito 3, Profissional 15,
+  Corporativo 50.
+end note
+
+note bottom of Listreconhecimento
+  Modelo presente, mas não usado
+  para validar opções na API atual.
+end note
+
+note bottom of ParticipacaoContext
+  Transições implementadas:
+  Inscrito -> Submetido -> Avaliado.
+  Reenvio e avaliação antes da entrega
+  são recusados.
+end note
+@enduml

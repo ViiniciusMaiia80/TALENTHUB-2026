@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   Award,
+  Bell,
   BriefcaseBusiness,
   Building2,
   Check,
@@ -38,6 +39,7 @@ export const iconMap = {
   deliveries: FileText,
   recognitions: Award,
   opportunities: BriefcaseBusiness,
+  notifications: Bell,
   profile: UserRound,
   company: Building2,
   participants: UsersRound,
@@ -198,7 +200,7 @@ export function ChallengeCard({ challenge, featured = false }) {
       <div className="challenge-company">
         <span className="company-avatar">{(challenge.empresa?.razao_social || 'E').slice(0, 1).toUpperCase()}</span>
         <span>{challenge.empresa?.razao_social || 'Empresa parceira'}</span>
-        <span className="challenge-deadline">{challenge.prazo} dias</span>
+        <span className="challenge-deadline">{challenge.prazo} dias · até {formatDeadline(challenge.data_encerramento)}</span>
       </div>
       <div className="tag-list">
         {(challenge.tecnologias || []).slice(0, 4).map((technology) => (
@@ -210,6 +212,15 @@ export function ChallengeCard({ challenge, featured = false }) {
       </Link>
     </article>
   );
+}
+
+function formatDeadline(value) {
+  if (!value) return 'prazo não informado';
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(value));
 }
 
 export function AppShell() {
@@ -234,6 +245,7 @@ export function AppShell() {
         ['Minhas participações', `${base}/participacoes`, 'participations'],
         ['Entregas', `${base}/entregas`, 'deliveries'],
         ['Reconhecimentos', `${base}/reconhecimentos`, 'recognitions'],
+        ['Notificações', `${base}/notificacoes`, 'notifications'],
         ['Oportunidades', `${base}/oportunidades`, 'opportunities'],
         ['Meu perfil', `${base}/perfil`, 'profile'],
       ];
@@ -299,7 +311,7 @@ export function AppShell() {
             </span>
           </div>
         </header>
-        <main className="page-content"><Outlet /></main>
+        <main className="page-content" id="main-content" tabIndex="-1"><Outlet /></main>
         <footer className="app-footer"><span>© {new Date().getFullYear()} TalentHub</span><span>Feito para transformar potencial em oportunidade.</span></footer>
       </div>
     </div>

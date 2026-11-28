@@ -1,0 +1,127 @@
+@startuml
+title TalentHub — Diagrama de sequência (participação até convite)
+autonumber
+
+actor Estudante
+actor Empresa
+participant "Frontend React" as Frontend
+participant "API Django REST Framework" as API
+participant "BearerTokenAuthentication" as Auth
+participant "ParticipacaoContext / State" as Estado
+database "Banco relacional\n(PostgreSQL configurável)" as DB
+participant "Painel de notificações" as NotificationPanel
+
+note over Estudante,DB
+  Fluxo implementado. A execução em produção
+  de PostgreSQL não é demonstrada por este diagrama.
+end note
+
+Estudante -> Frontend: Abrir lista de desafios
+Frontend -> API: GET /api/challenges/?filtros
+API -> DB: Consultar desafios abertos/em andamento
+DB --> API: Desafios
+API --> Frontend: 200 + lista de desafios
+Frontend --> Estudante: Exibir desafios
+
+Estudante -> Frontend: Participar do desafio
+Frontend -> API: POST /api/challenges/{id}/participate/\nBearer token
+API -> Auth: Validar token
+Auth -> DB: Buscar token pelo hash
+DB --> Auth: Usuário autenticado
+Auth --> API: Identidade do usuário
+API -> DB: Verificar perfil estudante e desafio ativo
+API -> DB: Validar prazo de inscrição\n(data final do desafio)
+API -> DB: Criar Participacao(status=Inscrito)
+DB --> API: Participação criada
+API --> Frontend: 201 + participação
+Frontend --> Estudante: Confirmar inscrição
+
+Estudante -> Frontend: Enviar URL da solução
+Frontend -> API: POST /api/participations/{id}/submit/\n{entrega_url}
+API -> Auth: Validar token
+Auth --> API: Identidade do estudante
+API -> DB: Buscar participação do estudante (lock)
+API -> API: Validar URL HTTP/HTTPS
+API -> Estado: enviar_entrega(url)
+Estado -> DB: Atualizar URL, data_entrega,\nstatus=Submetido
+DB --> Estado: Participação atualizada
+Estado --> API: Sucesso
+API --> Frontend: 200 + participação submetida
+Frontend --> Estudante: Confirmar entrega
+
+Empresa -> Frontend: Consultar entregas recebidas
+Frontend -> API: GET /api/participations/\nBearer token
+API -> Auth: Validar token
+Auth --> API: Identidade da empresa
+API -> DB: Listar participações da empresa
+DB --> API: Participações
+API --> Frontend: 200 + entregas
+Frontend --> Empresa: Exibir entregas
+
+Empresa -> Frontend: Avaliar entrega
+Frontend -> API: POST /api/participations/{id}/evaluate/\n{nota, feedback, reconhecimento_tipo?}
+API -> Auth: Validar token
+Auth --> API: Identidade da empresa
+API -> DB: Buscar participação da empresa (lock)
+API -> API: Validar que data final do desafio já passou
+API -> API: Validar que há entrega e nota entre 0 e 10
+API -> Estado: avaliar(nota, feedback)
+Estado -> DB: Criar Avaliacao e atualizar\nstatus= Avaliado
+DB --> Estado: Avaliação persistida
+Estado --> API: Sucesso
+opt reconhecimento informado
+  API -> DB: Criar Reconhecimento opcional
+  DB --> API: Reconhecimento persistido
+end
+opt nota >= 7,00 sem reconhecimento explícito
+  API -> DB: Criar badge automático
+  DB --> API: Reconhecimento persistido
+end
+API -> DB: Criar notificação de feedback
+DB --> API: Notificação persistida
+API --> Frontend: 200 + avaliação/estado
+Frontend --> Empresa: Confirmar avaliação
+Frontend --> Estudante: Exibir feedback ao consultar participação
+
+Empresa -> Frontend: Enviar convite profissional
+Frontend -> API: POST /api/participations/{id}/interest/\n{mensagem}
+API -> Auth: Validar token
+Auth --> API: Identidade da empresa
+API -> DB: Verificar participação, empresa e avaliação
+API -> DB: Criar Interesseprofissional\n(status=Novo convite)
+DB --> API: Convite persistido
+API --> Frontend: 201 + convite
+Frontend --> Empresa: Confirmar envio
+
+Estudante -> Frontend: Aceitar ou recusar convite
+Frontend -> API: POST /api/opportunities/{id}/respond/\n{resposta}
+API -> Auth: Validar token
+Auth --> API: Identidade do estudante
+API -> DB: Verificar titularidade e status Novo convite
+API -> DB: Atualizar status para Aceito ou Recusado
+DB --> API: Convite atualizado
+API --> Frontend: 200 + oportunidade atualizada
+Frontend --> Estudante: Exibir resposta registrada
+
+note over Estudante,DB
+  Feedback e convites geram notificações internas no painel;
+  envio de notificações por e-mail não está implementado.
+end note
+
+Estudante -> NotificationPanel: Abrir notificações
+NotificationPanel -> API: GET /api/notifications/
+API -> Auth: Validar token
+Auth --> API: Identidade do estudante
+API -> DB: Consultar notificações do próprio usuário
+DB --> API: Notificações e estados de leitura
+API --> NotificationPanel: 200 + notificações
+NotificationPanel --> Estudante: Exibir feedback e convites
+
+opt marcar notificação como lida
+  Estudante -> NotificationPanel: Marcar como lida
+  NotificationPanel -> API: POST /api/notifications/{id}/read/
+  API -> DB: Verificar titularidade e salvar lida_em
+  DB --> API: Notificação atualizada
+  API --> NotificationPanel: 200 + estado atualizado
+end
+@enduml

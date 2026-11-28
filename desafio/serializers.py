@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.db import transaction
+from django.utils import timezone
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
@@ -10,6 +13,7 @@ from desafio.models import (
     Niveis,
     Participacao,
     Perfilestudante,
+    Notificacao,
     Reconhecimento,
     Statusentrega,
     Usuario,
@@ -159,6 +163,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
                 'competencias': CommaSeparatedListField().to_representation(
                     perfil.competencias
                 ),
+                'perfil_publico': perfil.perfil_publico,
             }
         if hasattr(obj, 'empresa'):
             empresa = obj.empresa
@@ -167,6 +172,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
                 'descricao': empresa.descricao,
                 'area_atuacao': empresa.area_atuacao,
                 'cnpj': empresa.cnpj,
+                'plano': empresa.plano,
             }
         return None
 
@@ -176,22 +182,30 @@ class PerfilEstudanteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Perfilestudante
-        fields = ('id', 'curso', 'instituicao', 'biografia', 'area_interesse', 'competencias')
+        fields = (
+            'id',
+            'curso',
+            'instituicao',
+            'biografia',
+            'area_interesse',
+            'competencias',
+            'perfil_publico',
+        )
         read_only_fields = ('id',)
 
 
 class EmpresaSerializer(serializers.ModelSerializer):
     class Meta:
         model = Empresa
-        fields = ('id', 'cnpj', 'razao_social', 'descricao', 'contato', 'area_atuacao')
-        read_only_fields = ('id', 'contato')
+        fields = ('id', 'cnpj', 'razao_social', 'descricao', 'contato', 'area_atuacao', 'plano')
+        read_only_fields = ('id', 'contato', 'plano')
 
 
 class DesafioSerializer(serializers.ModelSerializer):
     tecnologias = CommaSeparatedListField()
     nivel = NivelNomeField()
     empresa = serializers.SerializerMethodField()
-    status = serializers.CharField(source='status.status', read_only=True)
+    status = serializers.SerializerMethodField()
 
     class Meta:
         model = Desafio
@@ -201,6 +215,8 @@ class DesafioSerializer(serializers.ModelSerializer):
             'descricao',
             'area',
             'prazo',
+            'data_publicacao',
+            'data_encerramento',
             'tecnologias',
             'objetivo',
             'requisitos',
@@ -210,7 +226,18 @@ class DesafioSerializer(serializers.ModelSerializer):
             'nivel',
             'empresa',
         )
-        read_only_fields = ('id', 'status', 'empresa')
+        read_only_fields = (
+            'id',
+            'status',
+            'empresa',
+            'data_publicacao',
+            'data_encerramento',
+        )
+
+    def validate_prazo(self, value):
+        if value < 1:
+            raise serializers.ValidationError('O prazo deve ser de pelo menos 1 dia.')
+        return value
 
     def get_empresa(self, obj):
         return {
@@ -219,20 +246,41 @@ class DesafioSerializer(serializers.ModelSerializer):
             'area_atuacao': obj.empresa.area_atuacao,
         }
 
+    def get_status(self, obj):
+        if obj.data_encerramento <= timezone.now():
+            return 'Encerrado'
+        return obj.status.status if obj.status else 'Aberto'
+
     def create(self, validated_data):
         nivel_nome = validated_data.pop('nivel').strip()
         if not nivel_nome:
             raise serializers.ValidationError({'nivel': 'Informe o nível do desafio.'})
         nivel, _ = Niveis.objects.get_or_create(nivel=nivel_nome)
         status, _ = Statusentrega.objects.get_or_create(status='Aberto')
+        now = timezone.now()
         return Desafio.objects.create(
             nivel=nivel,
             status=status,
             empresa=self.context['request'].user.empresa,
+            data_publicacao=now,
+            data_encerramento=now + timedelta(days=validated_data['prazo']),
             **validated_data,
         )
 
     def update(self, instance, validated_data):
+        if 'prazo' in validated_data and validated_data['prazo'] != instance.prazo:
+            if Participacao.objects.filter(desafio=instance).exists():
+                raise serializers.ValidationError(
+                    {'prazo': 'O prazo não pode ser alterado após a primeira participação.'}
+                )
+            encerramento = instance.data_publicacao + timedelta(
+                days=validated_data['prazo']
+            )
+            if encerramento <= timezone.now():
+                raise serializers.ValidationError(
+                    {'prazo': 'O prazo atualizado deve terminar no futuro.'}
+                )
+            instance.data_encerramento = encerramento
         if 'nivel' in validated_data:
             nivel_nome = validated_data.pop('nivel').strip()
             if not nivel_nome:
@@ -255,7 +303,16 @@ class DesafioResumoSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Desafio
-        fields = ('id', 'titulo', 'area', 'prazo', 'nivel', 'empresa')
+        fields = (
+            'id',
+            'titulo',
+            'area',
+            'prazo',
+            'data_publicacao',
+            'data_encerramento',
+            'nivel',
+            'empresa',
+        )
 
 
 class ParticipacaoSerializer(serializers.ModelSerializer):
@@ -263,6 +320,8 @@ class ParticipacaoSerializer(serializers.ModelSerializer):
     status = serializers.CharField(source='status.status', read_only=True)
     estudante = serializers.SerializerMethodField()
     avaliacao = serializers.SerializerMethodField()
+    entrega_no_prazo = serializers.SerializerMethodField()
+    avaliacao_disponivel = serializers.SerializerMethodField()
 
     class Meta:
         model = Participacao
@@ -271,6 +330,8 @@ class ParticipacaoSerializer(serializers.ModelSerializer):
             'data_adesao',
             'status',
             'data_entrega',
+            'entrega_no_prazo',
+            'avaliacao_disponivel',
             'entrega_url',
             'estudante',
             'desafio',
@@ -280,6 +341,14 @@ class ParticipacaoSerializer(serializers.ModelSerializer):
 
     def get_estudante(self, obj):
         perfil = obj.estudante
+        if not perfil.perfil_publico:
+            return {
+                'id': str(perfil.id),
+                'nome': None,
+                'curso': None,
+                'instituicao': None,
+                'competencias': [],
+            }
         return {
             'id': str(perfil.id),
             'nome': perfil.usuario.nome,
@@ -289,6 +358,18 @@ class ParticipacaoSerializer(serializers.ModelSerializer):
                 perfil.competencias
             ),
         }
+
+    def get_entrega_no_prazo(self, obj):
+        if not obj.data_entrega:
+            return None
+        return obj.data_entrega <= obj.desafio.data_encerramento
+
+    def get_avaliacao_disponivel(self, obj):
+        return (
+            obj.data_entrega is not None
+            and obj.status.status == 'Submetido'
+            and obj.desafio.data_encerramento <= timezone.now()
+        )
 
     def get_avaliacao(self, obj):
         try:
@@ -315,11 +396,21 @@ class AvaliarParticipacaoSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_feedback(self, value):
+        if not value.strip():
+            raise serializers.ValidationError('O feedback não pode ficar vazio.')
+        return value.strip()
+
 
 class InteresseSerializer(serializers.ModelSerializer):
     status = serializers.CharField(source='status.status', read_only=True)
     empresa = EmpresaResumoSerializer(read_only=True)
-    participacao = serializers.UUIDField(source='participacao_id', read_only=True)
+    participacao = serializers.UUIDField(
+        source='participacao_id',
+        read_only=True,
+        allow_null=True,
+    )
+    estudante = serializers.SerializerMethodField()
     oportunidade = serializers.CharField(source='mensagem', read_only=True)
 
     class Meta:
@@ -332,8 +423,20 @@ class InteresseSerializer(serializers.ModelSerializer):
             'status',
             'empresa',
             'participacao',
+            'estudante',
         )
         read_only_fields = fields
+
+    def get_estudante(self, obj):
+        estudante = obj.estudante
+        if estudante is None and obj.participacao_id:
+            estudante = obj.participacao.estudante
+        if estudante is None:
+            return None
+        return {
+            'id': str(estudante.id),
+            'nome': estudante.usuario.nome,
+        }
 
 
 class ReconhecimentoSerializer(serializers.ModelSerializer):
@@ -344,3 +447,27 @@ class ReconhecimentoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Reconhecimento
         fields = ('id', 'tipo', 'data_emissao', 'feedback', 'competencias', 'desafio', 'empresa')
+
+
+class PerfilPublicoSerializer(serializers.ModelSerializer):
+    nome = serializers.CharField(source='usuario.nome', read_only=True)
+    competencias = CommaSeparatedListField(read_only=True)
+
+    class Meta:
+        model = Perfilestudante
+        fields = (
+            'id',
+            'nome',
+            'curso',
+            'instituicao',
+            'biografia',
+            'area_interesse',
+            'competencias',
+        )
+
+
+class NotificacaoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notificacao
+        fields = ('id', 'titulo', 'mensagem', 'criada_em', 'lida_em', 'participacao')
+        read_only_fields = fields

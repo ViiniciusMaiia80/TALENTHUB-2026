@@ -7,6 +7,7 @@
 # Feel free to rename the models, but don't rename db_table values or field names.
 from django.db import models
 from django.utils import timezone
+from datetime import timedelta
 import uuid
 
 class Avaliacao(models.Model):
@@ -36,6 +37,8 @@ class Desafio(models.Model):
     requisitos = models.TextField()
     entregaveis = models.TextField()
     criterios_avaliativos = models.TextField()
+    data_publicacao = models.DateTimeField(default=timezone.now)
+    data_encerramento = models.DateTimeField()
     status = models.ForeignKey('Statusentrega', models.DO_NOTHING, db_column='status', blank=True, null=True)
     nivel = models.ForeignKey('Niveis', models.DO_NOTHING, db_column='nivel')
     empresa = models.ForeignKey('Empresa', models.CASCADE)
@@ -44,10 +47,29 @@ class Desafio(models.Model):
         db_table = 'desafio'
         verbose_name = 'Desafio'
         verbose_name_plural = 'Desafios'
+        indexes = [
+            models.Index(
+                fields=('status', 'data_encerramento'),
+                name='desafio_status_deadline_idx',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.data_encerramento is None:
+            self.data_encerramento = self.data_publicacao + timedelta(
+                days=max(self.prazo, 1)
+            )
+        super().save(*args, **kwargs)
         
     def __str__(self):
         return f"Desafio {self.titulo} - Empresa: {self.empresa.razao_social}"
 class Empresa(models.Model):
+
+    PLANOS = (
+        ('Gratuito', 'Gratuito'),
+        ('Profissional', 'Profissional'),
+        ('Corporativo', 'Corporativo'),
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     cnpj = models.CharField(max_length=14, unique=True, blank=True, null=True)
@@ -55,6 +77,7 @@ class Empresa(models.Model):
     descricao = models.TextField()
     contato = models.TextField(blank=True, null=True)
     area_atuacao = models.CharField(max_length=120, blank=True)
+    plano = models.CharField(max_length=20, choices=PLANOS, default='Gratuito')
     usuario = models.OneToOneField(
         'Usuario',
         models.CASCADE,
@@ -77,12 +100,34 @@ class Interesseprofissional(models.Model):
     data_envio = models.DateTimeField(blank=True, null=True)
     status = models.ForeignKey('Statusentrega', models.DO_NOTHING, db_column='status')
     empresa = models.ForeignKey(Empresa, models.CASCADE)
-    participacao = models.ForeignKey('Participacao', models.CASCADE)
+    estudante = models.ForeignKey(
+        'Perfilestudante',
+        models.CASCADE,
+        blank=True,
+        null=True,
+        related_name='convites_profissionais',
+    )
+    participacao = models.ForeignKey(
+        'Participacao',
+        models.CASCADE,
+        blank=True,
+        null=True,
+    )
 
     class Meta:
         db_table = 'interesseprofissional'
         verbose_name = 'Interesse Profissional'
         verbose_name_plural = 'Interesses Profissionais'
+        indexes = [
+            models.Index(
+                fields=('empresa', 'status'),
+                name='interest_company_status_idx',
+            ),
+            models.Index(
+                fields=('estudante', 'status'),
+                name='interest_student_status_idx',
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=('empresa', 'participacao'),
@@ -133,6 +178,16 @@ class Participacao(models.Model):
         db_table = 'participacao'
         verbose_name = 'Participação'
         verbose_name_plural = 'Participações'
+        indexes = [
+            models.Index(
+                fields=('estudante', 'data_adesao'),
+                name='particip_student_date_idx',
+            ),
+            models.Index(
+                fields=('empresa', 'data_entrega'),
+                name='particip_company_date_idx',
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=('estudante', 'desafio'),
@@ -151,6 +206,7 @@ class Perfilestudante(models.Model):
     biografia = models.TextField()
     competencias = models.CharField(max_length=255, blank=True, null=True)
     area_interesse = models.CharField(max_length=120, blank=True)
+    perfil_publico = models.BooleanField(default=False)
     usuario = models.OneToOneField('Usuario', models.CASCADE)
 
     class Meta:
@@ -199,3 +255,33 @@ class TokenAutenticacao(models.Model):
 
     class Meta:
         db_table = 'token_autenticacao'
+
+
+class Notificacao(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    titulo = models.CharField(max_length=160)
+    mensagem = models.TextField()
+    criada_em = models.DateTimeField(default=timezone.now)
+    lida_em = models.DateTimeField(blank=True, null=True)
+    usuario = models.ForeignKey(
+        Usuario,
+        models.CASCADE,
+        related_name='notificacoes',
+    )
+    participacao = models.ForeignKey(
+        Participacao,
+        models.CASCADE,
+        blank=True,
+        null=True,
+        related_name='notificacoes',
+    )
+
+    class Meta:
+        db_table = 'notificacao'
+        ordering = ('-criada_em',)
+        indexes = [
+            models.Index(
+                fields=('usuario', 'criada_em'),
+                name='notification_user_date_idx',
+            ),
+        ]

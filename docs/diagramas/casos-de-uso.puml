@@ -1,0 +1,83 @@
+@startuml
+title TalentHub — Diagrama de casos de uso (implementação atual)
+left to right direction
+skinparam packageStyle rectangle
+
+actor Visitante
+actor "Usuário autenticado" as Usuario
+actor Estudante
+actor Empresa
+
+Usuario <|-- Estudante
+Usuario <|-- Empresa
+
+rectangle "TalentHub" {
+  usecase "Cadastrar-se como estudante" as UC_CadastroEstudante
+  usecase "Cadastrar-se como empresa" as UC_CadastroEmpresa
+  usecase "Entrar" as UC_Login
+  usecase "Consultar e filtrar desafios" as UC_ConsultarDesafios
+
+  usecase "Consultar própria conta" as UC_Conta
+  usecase "Consultar/editar próprio perfil" as UC_Perfil
+  usecase "Autorizar busca do perfil por empresas" as UC_Visibilidade
+  usecase "Encerrar sessão" as UC_Logout
+  usecase "Consultar painel" as UC_Dashboard
+
+  usecase "Publicar desafio" as UC_Publicar
+  usecase "Editar/remover desafio próprio" as UC_Gerenciar
+  usecase "Consultar participações dos desafios" as UC_ParticipacoesEmpresa
+  usecase "Avaliar entrega e registrar feedback" as UC_Avaliar
+  usecase "Conceder reconhecimento opcional" as UC_Reconhecimento
+  usecase "Enviar convite profissional" as UC_EnviarConvite
+
+  usecase "Participar de desafio" as UC_Participar
+  usecase "Consultar próprias participações" as UC_ParticipacoesEstudante
+  usecase "Enviar link da solução" as UC_Entregar
+  usecase "Consultar reconhecimentos" as UC_ConsultarReconhecimentos
+  usecase "Consultar oportunidades" as UC_Oportunidades
+  usecase "Consultar notificações e feedbacks" as UC_Notificacoes
+  usecase "Marcar notificação como lida" as UC_MarcarLida
+  usecase "Buscar perfis públicos por filtros" as UC_BuscarTalentos
+  usecase "Aceitar/recusar convite" as UC_ResponderConvite
+}
+
+Visitante --> UC_CadastroEstudante
+Visitante --> UC_CadastroEmpresa
+Visitante --> UC_Login
+Visitante --> UC_ConsultarDesafios
+
+Usuario --> UC_ConsultarDesafios
+Usuario --> UC_Conta
+Usuario --> UC_Perfil
+Usuario --> UC_Logout
+Usuario --> UC_Dashboard
+Usuario --> UC_Oportunidades
+
+Empresa --> UC_Publicar
+Empresa --> UC_Gerenciar
+Empresa --> UC_ParticipacoesEmpresa
+Empresa --> UC_Avaliar
+Empresa --> UC_EnviarConvite
+Empresa --> UC_BuscarTalentos
+
+Estudante --> UC_Participar
+Estudante --> UC_ParticipacoesEstudante
+Estudante --> UC_Entregar
+Estudante --> UC_ConsultarReconhecimentos
+Estudante --> UC_ResponderConvite
+Estudante --> UC_Visibilidade
+Estudante --> UC_Notificacoes
+Estudante --> UC_MarcarLida
+
+UC_Reconhecimento ..> UC_Avaliar : <<extend>>\n(opcional)
+note right of UC_EnviarConvite
+  Pré-condições implementadas:
+  a participação pertence à empresa
+  e já possui avaliação.
+end note
+note bottom of UC_Entregar
+  A entrega atual consiste em um único
+  link HTTP/HTTPS; não há upload
+  de arquivos implementado.
+end note
+@enduml

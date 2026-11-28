@@ -8,6 +8,7 @@
     "lint": "eslint src eslint.config.js vite.config.js scripts",
     "test": "vitest run",
     "test:system": "node scripts/system-smoke.mjs",
+    "test:load": "node scripts/load-test.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },

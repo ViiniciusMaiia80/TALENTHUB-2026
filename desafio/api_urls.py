@@ -4,6 +4,7 @@ from desafio.api_views import (
     AvaliarEntregaView,
     CadastroEmpresaView,
     CadastroEstudanteView,
+    ConvidarTalentoView,
     DashboardView,
     DesafioDetalheView,
     DesafiosView,
@@ -11,13 +12,16 @@ from desafio.api_views import (
     EnviarEntregaView,
     LoginView,
     LogoutView,
+    MarcarNotificacaoLidaView,
     MeuPerfilView,
     MinhaContaView,
     OportunidadesView,
+    NotificacoesView,
     ParticipacoesView,
     ParticiparDesafioView,
     ReconhecimentosView,
     ResponderOportunidadeView,
+    TalentosView,
 )
 
 app_name = 'api'
@@ -55,6 +59,18 @@ urlpatterns = [
     ),
     path('recognitions/', ReconhecimentosView.as_view(), name='recognitions'),
     path('opportunities/', OportunidadesView.as_view(), name='opportunities'),
+    path('notifications/', NotificacoesView.as_view(), name='notifications'),
+    path(
+        'notifications/<uuid:pk>/read/',
+        MarcarNotificacaoLidaView.as_view(),
+        name='notification-read',
+    ),
+    path('talents/', TalentosView.as_view(), name='talents'),
+    path(
+        'talents/<uuid:pk>/interest/',
+        ConvidarTalentoView.as_view(),
+        name='talent-interest',
+    ),
     path(
         'opportunities/<uuid:pk>/respond/',
         ResponderOportunidadeView.as_view(),

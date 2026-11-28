@@ -4,7 +4,7 @@ from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Avg, F, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import (
@@ -27,6 +27,7 @@ from desafio.models import (
     Participacao,
     Perfilestudante,
     Reconhecimento,
+    Notificacao,
     Statusentrega,
     TokenAutenticacao,
     Usuario,
@@ -43,7 +44,9 @@ from desafio.serializers import (
     ReconhecimentoSerializer,
     LoginSerializer,
     ConviteSerializer,
+    NotificacaoSerializer,
     RespostaOportunidadeSerializer,
+    PerfilPublicoSerializer,
     UsuarioSerializer,
 )
 
@@ -82,6 +85,7 @@ def api_error_message(error):
 
 class CadastroEstudanteView(APIView):
     permission_classes = (AllowAny,)
+    throttle_scope = 'register'
 
     @transaction.atomic
     def post(self, request):
@@ -97,6 +101,7 @@ class CadastroEstudanteView(APIView):
 
 class CadastroEmpresaView(APIView):
     permission_classes = (AllowAny,)
+    throttle_scope = 'register'
 
     @transaction.atomic
     def post(self, request):
@@ -112,6 +117,7 @@ class CadastroEmpresaView(APIView):
 
 class LoginView(APIView):
     permission_classes = (AllowAny,)
+    throttle_scope = 'login'
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
@@ -187,7 +193,8 @@ class DesafiosView(APIView):
 
     def get(self, request):
         desafios = Desafio.objects.select_related('empresa', 'nivel', 'status').filter(
-            status__status__in=('Aberto', 'Em andamento')
+            status__status__in=('Aberto', 'Em andamento'),
+            data_encerramento__gt=timezone.now(),
         )
         query = request.query_params.get('q')
         if query:
@@ -259,7 +266,11 @@ class ParticiparDesafioView(APIView):
             desafio = Desafio.objects.select_related('empresa', 'status').get(pk=pk)
         except Desafio.DoesNotExist as error:
             raise NotFound('Desafio não encontrado.') from error
-        if not desafio.status or desafio.status.status not in ('Aberto', 'Em andamento'):
+        if (
+            not desafio.status
+            or desafio.status.status not in ('Aberto', 'Em andamento')
+            or desafio.data_encerramento <= timezone.now()
+        ):
             raise ValidationError({'detail': 'Este desafio não está aceitando participações.'})
         participacao, created = Participacao.objects.get_or_create(
             estudante=estudante,
@@ -341,6 +352,10 @@ class AvaliarEntregaView(APIView):
             raise NotFound('Entrega não encontrada.') from error
         if not participacao.data_entrega:
             raise ValidationError({'detail': 'A participação ainda não possui entrega.'})
+        if timezone.now() < participacao.desafio.data_encerramento:
+            raise ValidationError(
+                {'detail': 'A avaliação só pode ser registrada após o prazo final do desafio.'}
+            )
         serializer = AvaliarParticipacaoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -352,14 +367,29 @@ class AvaliarEntregaView(APIView):
         except DjangoValidationError as error:
             raise ValidationError({'detail': api_error_message(error)}) from error
         tipo = data.get('reconhecimento_tipo')
-        if tipo:
-            Reconhecimento.objects.create(
-                tipo=tipo,
-                data_emissao=timezone.now(),
-                feedback=data['feedback'],
-                competencias=data.get('competencias', ''),
-                participacao=participacao,
+        nota = data['nota']
+        if nota >= 7 and not tipo:
+            tipo = 'Badge'
+        if tipo and nota < 7:
+            raise ValidationError(
+                {'nota': 'Reconhecimentos são concedidos a partir de 7,00 (70%).'}
             )
+        if tipo:
+            Reconhecimento.objects.get_or_create(
+                participacao=participacao,
+                tipo=tipo,
+                defaults={
+                    'data_emissao': timezone.now(),
+                    'feedback': data['feedback'],
+                    'competencias': data.get('competencias', ''),
+                },
+            )
+        Notificacao.objects.create(
+            usuario=participacao.estudante.usuario,
+            participacao=participacao,
+            titulo=f'Feedback recebido: {participacao.desafio.titulo}',
+            mensagem='A empresa avaliou sua entrega. Consulte a avaliação e o feedback.',
+        )
         participacao.refresh_from_db()
         return Response(ParticipacaoSerializer(participacao).data)
 
@@ -371,8 +401,36 @@ class ReconhecimentosView(APIView):
         estudante = estudante_do_usuario(request.user)
         reconhecimentos = Reconhecimento.objects.filter(
             participacao__estudante=estudante
-        ).select_related('participacao__desafio', 'participacao__empresa')
+        ).select_related('participacao__desafio', 'participacao__empresa').order_by(
+            '-data_emissao', '-id'
+        )
         return Response(ReconhecimentoSerializer(reconhecimentos, many=True).data)
+
+
+class TalentosView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request):
+        empresa_do_usuario(request.user)
+        perfis = Perfilestudante.objects.select_related('usuario').filter(
+            perfil_publico=True
+        )
+        query = request.query_params.get('q', '').strip()
+        area = request.query_params.get('area', '').strip()
+        competencia = request.query_params.get('competencia', '').strip()
+        if query:
+            perfis = perfis.filter(
+                Q(usuario__nome__icontains=query)
+                | Q(curso__icontains=query)
+                | Q(instituicao__icontains=query)
+                | Q(area_interesse__icontains=query)
+                | Q(competencias__icontains=query)
+            )
+        if area:
+            perfis = perfis.filter(area_interesse__icontains=area)
+        if competencia:
+            perfis = perfis.filter(competencias__icontains=competencia)
+        return Response(PerfilPublicoSerializer(perfis.order_by('usuario__nome'), many=True).data)
 
 
 class OportunidadesView(APIView):
@@ -381,7 +439,8 @@ class OportunidadesView(APIView):
     def get(self, request):
         if hasattr(request.user, 'perfilestudante'):
             oportunidades = Interesseprofissional.objects.filter(
-                participacao__estudante=request.user.perfilestudante
+                Q(participacao__estudante=request.user.perfilestudante)
+                | Q(estudante=request.user.perfilestudante)
             )
         elif hasattr(request.user, 'empresa'):
             oportunidades = Interesseprofissional.objects.filter(empresa=request.user.empresa)
@@ -408,21 +467,84 @@ class DemonstrarInteresseView(APIView):
             )
         serializer = ConviteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        oportunidade, created = Interesseprofissional.objects.get_or_create(
+        oportunidade = criar_convite(
             empresa=empresa,
+            estudante=participacao.estudante,
             participacao=participacao,
-            defaults={
-                'mensagem': serializer.validated_data['mensagem'],
-                'data_envio': timezone.now(),
-                'status': status_por_nome('Novo convite'),
-            },
+            mensagem=serializer.validated_data['mensagem'],
         )
-        if not created:
-            raise ValidationError({'detail': 'Já existe um convite para esta participação.'})
         return Response(
             InteresseSerializer(oportunidade).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+def limite_convites(plano):
+    return {
+        'Gratuito': 3,
+        'Profissional': 15,
+        'Corporativo': 50,
+    }.get(plano, 3)
+
+
+@transaction.atomic
+def criar_convite(*, empresa, estudante, participacao, mensagem):
+    empresa = Empresa.objects.select_for_update().get(pk=empresa.pk)
+    pendentes = Interesseprofissional.objects.filter(
+        empresa=empresa,
+        status__status='Novo convite',
+    ).count()
+    if pendentes >= limite_convites(empresa.plano):
+        raise ValidationError(
+            {
+                'detail': (
+                    f'O plano {empresa.plano} permite até '
+                    f'{limite_convites(empresa.plano)} convites pendentes.'
+                )
+            }
+        )
+    existing = Interesseprofissional.objects.filter(
+        empresa=empresa,
+        estudante=estudante,
+        status__status='Novo convite',
+    ).first()
+    if existing:
+        raise ValidationError({'detail': 'Já existe um convite pendente para este estudante.'})
+    convite = Interesseprofissional.objects.create(
+        empresa=empresa,
+        estudante=estudante,
+        participacao=participacao,
+        mensagem=mensagem,
+        data_envio=timezone.now(),
+        status=status_por_nome('Novo convite'),
+    )
+    Notificacao.objects.create(
+        usuario=estudante.usuario,
+        participacao=participacao,
+        titulo='Nova oportunidade profissional',
+        mensagem=f'{empresa.razao_social} enviou um convite para contato.',
+    )
+    return convite
+
+
+class ConvidarTalentoView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    def post(self, request, pk):
+        empresa = empresa_do_usuario(request.user)
+        try:
+            estudante = Perfilestudante.objects.get(pk=pk, perfil_publico=True)
+        except Perfilestudante.DoesNotExist as error:
+            raise NotFound('Perfil não encontrado ou não autorizado para consulta.') from error
+        serializer = ConviteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        convite = criar_convite(
+            empresa=empresa,
+            estudante=estudante,
+            participacao=None,
+            mensagem=serializer.validated_data['mensagem'],
+        )
+        return Response(InteresseSerializer(convite).data, status=status.HTTP_201_CREATED)
 
 
 class ResponderOportunidadeView(APIView):
@@ -434,10 +556,9 @@ class ResponderOportunidadeView(APIView):
         serializer.is_valid(raise_exception=True)
         resposta = serializer.validated_data['resposta']
         try:
-            oportunidade = Interesseprofissional.objects.get(
-                pk=pk,
-                participacao__estudante=estudante,
-            )
+            oportunidade = Interesseprofissional.objects.filter(
+                Q(participacao__estudante=estudante) | Q(estudante=estudante)
+            ).get(pk=pk)
         except Interesseprofissional.DoesNotExist as error:
             raise NotFound('Oportunidade não encontrada.') from error
         if oportunidade.status.status != 'Novo convite':
@@ -445,6 +566,30 @@ class ResponderOportunidadeView(APIView):
         oportunidade.status = status_por_nome(resposta)
         oportunidade.save(update_fields=('status',))
         return Response(InteresseSerializer(oportunidade).data)
+
+
+class NotificacoesView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request):
+        estudante = estudante_do_usuario(request.user)
+        notificacoes = Notificacao.objects.filter(usuario=estudante.usuario)
+        return Response(NotificacaoSerializer(notificacoes, many=True).data)
+
+
+class MarcarNotificacaoLidaView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    def post(self, request, pk):
+        estudante = estudante_do_usuario(request.user)
+        try:
+            notificacao = Notificacao.objects.get(pk=pk, usuario=estudante.usuario)
+        except Notificacao.DoesNotExist as error:
+            raise NotFound('Notificação não encontrada.') from error
+        if notificacao.lida_em is None:
+            notificacao.lida_em = timezone.now()
+            notificacao.save(update_fields=('lida_em',))
+        return Response(NotificacaoSerializer(notificacao).data)
 
 
 class DashboardView(APIView):
@@ -461,7 +606,7 @@ class DashboardView(APIView):
         participacoes = Participacao.objects.filter(estudante=estudante)
         reconhecimentos = Reconhecimento.objects.filter(participacao__estudante=estudante)
         oportunidades = Interesseprofissional.objects.filter(
-            participacao__estudante=estudante
+            Q(participacao__estudante=estudante) | Q(estudante=estudante)
         ).count()
         desafios_concluidos = participacoes.filter(status__status='Avaliado').count()
         desafios_em_andamento = participacoes.filter(
@@ -475,7 +620,8 @@ class DashboardView(APIView):
         recomendados = Desafio.objects.select_related(
             'empresa', 'nivel', 'status'
         ).filter(
-            status__status__in=('Aberto', 'Em andamento')
+            status__status__in=('Aberto', 'Em andamento'),
+            data_encerramento__gt=timezone.now(),
         )
         if estudante.area_interesse:
             recomendados = recomendados.filter(area__icontains=estudante.area_interesse)
@@ -489,6 +635,16 @@ class DashboardView(APIView):
                 'indicadores': {
                     'desafios_concluidos': desafios_concluidos,
                     'desafios_em_andamento': desafios_em_andamento,
+                    'entregas_no_prazo': participacoes.filter(
+                        data_entrega__isnull=False,
+                        data_entrega__lte=F('desafio__data_encerramento'),
+                    ).count(),
+                    'entregas_atrasadas': participacoes.filter(
+                        data_entrega__gt=F('desafio__data_encerramento')
+                    ).count(),
+                    'media_notas': participacoes.aggregate(
+                        media=Avg('avaliacao__nota')
+                    )['media'],
                     'badges': reconhecimentos.filter(tipo__icontains='badge').count(),
                     'certificados': reconhecimentos.filter(
                         tipo__icontains='certificado'
@@ -508,13 +664,52 @@ class DashboardView(APIView):
                     recomendados[:6],
                     many=True,
                 ).data,
+                'evolucao': self.evolucao_estudante(participacoes),
             }
         )
+
+    def evolucao_estudante(self, participacoes):
+        periods = {}
+        submissions = participacoes.filter(
+            data_entrega__isnull=False
+        ).select_related('desafio').prefetch_related('avaliacao').order_by('data_entrega')
+        for participation in submissions:
+            month = timezone.localtime(participation.data_entrega).strftime('%Y-%m')
+            entry = periods.setdefault(
+                month,
+                {'mes': month, 'entregas': 0, 'no_prazo': 0, 'notas': []},
+            )
+            entry['entregas'] += 1
+            if participation.data_entrega <= participation.desafio.data_encerramento:
+                entry['no_prazo'] += 1
+            try:
+                entry['notas'].append(float(participation.avaliacao.nota))
+            except Avaliacao.DoesNotExist:
+                pass
+        return [
+            {
+                'mes': entry['mes'],
+                'entregas': entry['entregas'],
+                'no_prazo': entry['no_prazo'],
+                'media_nota': (
+                    round(sum(entry['notas']) / len(entry['notas']), 2)
+                    if entry['notas']
+                    else None
+                ),
+            }
+            for entry in periods.values()
+        ]
 
     def dashboard_empresa(self, empresa):
         desafios = Desafio.objects.filter(empresa=empresa)
         participacoes = Participacao.objects.filter(empresa=empresa)
         pendentes = participacoes.filter(status__status='Submetido')
+        invitations = Interesseprofissional.objects.filter(empresa=empresa)
+        talent_ids = set(invitations.values_list('estudante_id', flat=True))
+        talent_ids.update(
+            invitations.values_list('participacao__estudante_id', flat=True)
+        )
+        talent_ids.discard(None)
         return Response(
             {
                 'indicadores': {
@@ -524,9 +719,13 @@ class DashboardView(APIView):
                         data_entrega__isnull=False
                     ).count(),
                     'avaliacoes_pendentes': pendentes.count(),
-                    'talentos_identificados': Interesseprofissional.objects.filter(
-                        empresa=empresa
-                    ).values('participacao__estudante').distinct().count(),
+                    'talentos_identificados': len(talent_ids),
+                    'plano': empresa.plano,
+                    'convites_pendentes': Interesseprofissional.objects.filter(
+                        empresa=empresa,
+                        status__status='Novo convite',
+                    ).count(),
+                    'limite_convites': limite_convites(empresa.plano),
                 },
                 'entregas_pendentes': ParticipacaoSerializer(
                     pendentes.select_related(

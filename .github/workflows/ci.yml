@@ -29,6 +29,7 @@ jobs:
     env:
       SECRET_KEY: ci-only-secret-key
       DEBUG: "False"
+      SECURE_SSL_REDIRECT: "False"
       DB_NAME: talenthub
       DB_USER: postgres
       DB_PASSWORD: postgres

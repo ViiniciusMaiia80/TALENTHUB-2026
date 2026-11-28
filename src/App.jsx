@@ -1,3 +1,4 @@
+import { Component } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth';
 import { AppShell, Loading, Logo } from './components';
@@ -10,6 +11,7 @@ import {
   CreateChallengePage,
   LandingPage,
   LoginPage,
+  NotificationsPage,
   OpportunitiesPage,
   ParticipationsPage,
   ProfilePage,
@@ -48,7 +50,7 @@ function PublicExplorerLayout() {
             : <a className="explorer-account" href="/login">Entrar →</a>}
         </div>
       </header>
-      <main className="public-explorer-content"><Outlet /></main>
+      <main className="public-explorer-content" id="main-content" tabIndex="-1"><Outlet /></main>
       <footer className="landing-footer section-wrap"><span className="footer-brand">talent<span>hub</span></span><span>Talento em ação. Oportunidade em movimento.</span><span>© {new Date().getFullYear()} TalentHub</span></footer>
     </>
   );
@@ -84,6 +86,7 @@ function AppRoutes() {
             <Route path="participacoes" element={<ParticipationsPage />} />
             <Route path="entregas" element={<ParticipationsPage deliveriesOnly />} />
             <Route path="reconhecimentos" element={<RecognitionsPage />} />
+            <Route path="notificacoes" element={<NotificationsPage />} />
             <Route path="oportunidades" element={<OpportunitiesPage />} />
             <Route path="perfil" element={<ProfilePage />} />
           </Route>
@@ -105,6 +108,46 @@ function AppRoutes() {
   );
 }
 
+class AppErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('Falha ao renderizar o TalentHub:', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <main className="app-render-error" role="alert">
+          <div className="app-render-error-card">
+            <span className="eyebrow">ERRO AO ABRIR A PÁGINA</span>
+            <h1>Não foi possível exibir este painel.</h1>
+            <p>{this.state.error.message}</p>
+            <button className="button button-primary" onClick={() => window.location.reload()}>
+              Recarregar a página
+            </button>
+          </div>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
-  return <BrowserRouter><AppRoutes /></BrowserRouter>;
+  return (
+    <AppErrorBoundary>
+      <BrowserRouter>
+        <a className="skip-link" href="#main-content">Pular para o conteúdo</a>
+        <AppRoutes />
+      </BrowserRouter>
+    </AppErrorBoundary>
+  );
 }

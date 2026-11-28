@@ -7,6 +7,7 @@ import {
   BarChart3,
   BriefcaseBusiness,
   Building2,
+  CalendarDays,
   Check,
   ChevronRight,
   CircleHelp,
@@ -21,6 +22,7 @@ import {
   HeartHandshake,
   Layers3,
   LockKeyhole,
+  MailCheck,
   Rocket,
   Search,
   Send,
@@ -55,7 +57,13 @@ const formatDate = (value) => value
   ? new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(value))
   : '—';
 
-const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'TH';
+export const initials = (name = '') => String(name ?? '')
+  .trim()
+  .split(/\s+/)
+  .slice(0, 2)
+  .map((part) => part[0])
+  .join('')
+  .toUpperCase() || 'TH';
 
 function PublicNav() {
   const { user } = useAuth();
@@ -224,13 +232,17 @@ function ArrowDownRightIcon() {
 }
 
 export function LoginPage() {
-  const { signIn, user } = useAuth();
+  const { signIn, user, sessionError } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [form, setForm] = useState({ email: '', senha: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (sessionError) setError(sessionError);
+  }, [sessionError]);
 
   if (user) return <Navigate to={user.tipo_perfil === 'empresa' ? '/empresa' : '/app'} replace />;
 
@@ -361,7 +373,7 @@ export function RegisterPage({ role }) {
 
 function AuthLayout({ title, description, aside, children }) {
   return (
-    <div className="auth-page">
+    <main className="auth-page" id="main-content" tabIndex="-1">
       <div className="auth-left">
         <Link className="auth-back" to="/"><span>←</span> Voltar para o início</Link>
         <div className="auth-box">
@@ -382,7 +394,7 @@ function AuthLayout({ title, description, aside, children }) {
         <p>Desafios que aproximam a sua vontade de aprender das oportunidades que você procura.</p>
         <div className="auth-aside-note"><span><Sparkles size={17} /></span><span><strong>O seu trabalho tem valor.</strong><small>Mostre ao mercado tudo o que você pode fazer.</small></span></div>
       </aside>
-    </div>
+    </main>
   );
 }
 
@@ -394,6 +406,7 @@ export function StudentDashboard() {
   if (error) return <PageLoadError error={error} />;
   const participations = data?.participacoes || [];
   const featured = data?.desafios_recomendados || [];
+  const evolution = data?.evolucao || [];
   return (
     <div className="page-stack">
       <div className="dashboard-welcome">
@@ -406,6 +419,15 @@ export function StudentDashboard() {
         <MetricCard icon={Award} label="Reconhecimentos" value={stats.badges} note="badges conquistados" tone="peach" />
         <MetricCard icon={BriefcaseBusiness} label="Oportunidades" value={stats.oportunidades} note="empresas interessadas" tone="blue" />
       </div>
+      <div className="metrics-grid">
+        <MetricCard icon={Check} label="Entregas no prazo" value={stats.entregas_no_prazo ?? 0} tone="mint" />
+        <MetricCard icon={Clock3} label="Entregas atrasadas" value={stats.entregas_atrasadas ?? 0} tone="peach" />
+        <MetricCard icon={Star} label="Média das avaliações" value={stats.media_notas == null ? '—' : Number(stats.media_notas).toFixed(2)} note="escala de 0 a 10" tone="lavender" />
+      </div>
+      <section className="content-card" aria-labelledby="student-evolution-title">
+        <div className="content-card-heading"><div><span className="eyebrow">HISTÓRICO MENSAL</span><h2 id="student-evolution-title">Sua evolução em desafios</h2><p>Indicadores calculados a partir das entregas e avaliações registradas.</p></div></div>
+        {evolution.length ? <div className="table-scroll"><table className="evolution-table"><caption className="sr-only">Entregas por mês, pontualidade e média das avaliações</caption><thead><tr><th scope="col">Mês</th><th scope="col">Entregas</th><th scope="col">No prazo</th><th scope="col">Média</th></tr></thead><tbody>{evolution.map((item) => <tr key={item.mes}><th scope="row">{item.mes}</th><td>{item.entregas}</td><td>{item.no_prazo}</td><td>{item.media_nota == null ? '—' : Number(item.media_nota).toFixed(2)}</td></tr>)}</tbody></table></div> : <p className="empty-inline">As entregas registradas aparecerão aqui por mês.</p>}
+      </section>
       <section className="content-card">
         <div className="content-card-heading"><div><span className="eyebrow">SEU PROGRESSO</span><h2>Continue de onde parou</h2><p>Suas participações mais recentes.</p></div><Link to="/app/participacoes" className="all-link">Ver todas <ArrowRight size={16} /></Link></div>
         {participations.length ? (
@@ -445,6 +467,7 @@ export function CompanyDashboard() {
         <MetricCard icon={Clock3} label="Avaliações pendentes" value={stats.avaliacoes_pendentes} tone="peach" />
         <MetricCard icon={HeartHandshake} label="Talentos identificados" value={stats.talentos_identificados} tone="rose" />
       </div>
+      <p className="plan-usage" role="status">Plano {stats.plano || 'Gratuito'} · {stats.convites_pendentes || 0} de {stats.limite_convites || 3} convites pendentes</p>
       <section className="content-card">
         <div className="content-card-heading"><div><span className="eyebrow">PRÓXIMO PASSO</span><h2>Entregas aguardando avaliação</h2><p>Seu feedback pode abrir caminhos.</p></div><Link to="/empresa/avaliacoes" className="all-link">Ver avaliações <ArrowRight size={16} /></Link></div>
         {pending.length ? <div className="progress-list">{pending.slice(0, 5).map((participation) => <SubmissionRow key={participation.id} participation={participation} />)}</div>
@@ -577,7 +600,7 @@ export function ChallengeDetailPage() {
       <PageBack to={companyView ? '/empresa/desafios' : '/app/desafios'}>Voltar para os desafios</PageBack>
       <div className="detail-hero">
         <div><div className="detail-badges"><span className="level-badge">{challenge.nivel}</span><StatusBadge>{challenge.status}</StatusBadge></div><h1>{challenge.titulo}</h1><p>{challenge.descricao}</p><div className="detail-company"><span className="company-avatar">{initials(challenge.empresa?.razao_social)}</span><strong>{challenge.empresa?.razao_social}</strong><span>·</span><span>{challenge.area}</span></div></div>
-        <div className="detail-quick-facts"><div><Clock3 size={17} /><span><small>Prazo</small><strong>{challenge.prazo} dias</strong></span></div><div><Building2 size={17} /><span><small>Empresa</small><strong>{challenge.empresa?.razao_social}</strong></span></div><div><Target size={17} /><span><small>Nível</small><strong>{challenge.nivel}</strong></span></div></div>
+        <div className="detail-quick-facts"><div><Clock3 size={17} /><span><small>Prazo</small><strong>{challenge.prazo} dias</strong></span></div><div><CalendarDays size={17} /><span><small>Data final</small><strong>{formatDate(challenge.data_encerramento)}</strong></span></div><div><Building2 size={17} /><span><small>Empresa</small><strong>{challenge.empresa?.razao_social}</strong></span></div><div><Target size={17} /><span><small>Nível</small><strong>{challenge.nivel}</strong></span></div></div>
       </div>
       <div className="detail-columns">
         <div className="detail-copy">
@@ -657,6 +680,7 @@ function DeliveryCard({ participation }) {
     <article className="delivery-card">
       <div className="delivery-card-heading"><span className="delivery-icon"><FileCheck2 size={19} /></span><div><strong>{participation.desafio?.titulo}</strong><span>{participation.desafio?.empresa?.razao_social} · entregue em {formatDate(participation.data_entrega)}</span></div><StatusBadge>{participation.status}</StatusBadge></div>
       <a className="delivery-url" href={participation.entrega_url} target="_blank" rel="noreferrer"><ArrowUpRight size={15} /> Abrir solução enviada</a>
+      {participation.data_entrega && <p className="delivery-timeliness">{participation.entrega_no_prazo ? 'Entrega registrada dentro do prazo.' : 'Entrega registrada após o prazo.'}</p>}
       {evaluation && <div className="evaluation-summary"><span className="evaluation-score"><Star size={16} /> {evaluation.nota}</span><p>{evaluation.feedback}</p></div>}
     </article>
   );
@@ -719,6 +743,46 @@ export function OpportunitiesPage() {
   );
 }
 
+export function NotificationsPage() {
+  const { token } = useAuth();
+  const { data, setData, loading, error } = useResource('/notifications/', token);
+  const [actionError, setActionError] = useState('');
+  const markRead = async (item) => {
+    try {
+      const updated = await apiPost(`/notifications/${item.id}/read/`, {}, token);
+      setData((current) => current.map((notification) => (
+        notification.id === updated.id ? updated : notification
+      )));
+    } catch (reason) {
+      setActionError(reason.message);
+    }
+  };
+  const notifications = data || [];
+  return (
+    <div className="page-stack">
+      <SectionTitle eyebrow="ATUALIZAÇÕES DA CONTA" title="Suas notificações." description="Acompanhe feedbacks e convites recebidos na plataforma." />
+      <ErrorMessage>{actionError}</ErrorMessage>
+      {loading ? <Loading /> : error ? <PageLoadError error={error} /> : notifications.length ? (
+        <div className="notification-list">
+          {notifications.map((item) => (
+            <article className={`notification-card ${item.lida_em ? 'notification-read' : ''}`} key={item.id}>
+              <span className="notification-icon"><MailCheck size={19} aria-hidden="true" /></span>
+              <div className="notification-copy">
+                <h2>{item.titulo}</h2>
+                <p>{item.mensagem}</p>
+                <time dateTime={item.criada_em}>{formatDate(item.criada_em)}</time>
+                {item.participacao && <Link to="/app/participacoes">Ver participação</Link>}
+              </div>
+              {!item.lida_em && <Button variant="outline" onClick={() => markRead(item)}>Marcar como lida</Button>}
+              {item.lida_em && <span className="notification-state">Lida</span>}
+            </article>
+          ))}
+        </div>
+      ) : <EmptyState icon={MailCheck} title="Você está em dia" description="Novos feedbacks e convites aparecerão aqui." />}
+    </div>
+  );
+}
+
 export function CompanyChallengesPage() {
   const { token } = useAuth();
   const { data, loading, error } = useResource('/dashboard/', token);
@@ -764,6 +828,7 @@ export function CreateChallengePage() {
           <SelectField label="Nível" value={form.nivel} onChange={(event) => change('nivel', event.target.value)} options={['Iniciante', 'Intermediário', 'Avançado'].map((value) => ({ value, label: value }))} />
           <SelectField label="Prazo" value={form.prazo} onChange={(event) => change('prazo', event.target.value)} options={[5, 7, 9, 10, 14, 21].map((value) => ({ value: String(value), label: `${value} dias` }))} />
         </div>
+        <p className="form-guidance">O período de inscrição e o prazo de entrega terminam na data final calculada a partir da publicação e da duração escolhida.</p>
         <Field label="Tecnologias e ferramentas" placeholder="Python, SQL, Power BI" required value={form.tecnologias} onChange={(event) => change('tecnologias', event.target.value)} hint="Separe os itens por vírgula." />
         <FormSectionHeading number="02" title="O que esperamos" subtitle="Deixe claro como uma boa solução será reconhecida." />
         <Field label="Objetivo" as="textarea" rows={3} placeholder="O que deve ser alcançado?" required value={form.objetivo} onChange={(event) => change('objetivo', event.target.value)} />
@@ -783,17 +848,75 @@ function FormSectionHeading({ number, title, subtitle }) {
 
 export function CompanyReviewsPage({ talentsOnly = false }) {
   const { token } = useAuth();
-  const { data, loading, error, setData } = useResource('/participations/', token);
-  const items = (data || []).filter((item) => talentsOnly ? Boolean(item.avaliacao) : item.status === 'Submetido');
-  const title = talentsOnly ? 'Talentos que você conheceu.' : 'Avalie entregas e compartilhe feedback.';
+  const [filters, setFilters] = useState({ q: '', area: '', competencia: '' });
+  const [appliedFilters, setAppliedFilters] = useState(filters);
+  const query = new URLSearchParams(
+    Object.entries(appliedFilters).filter(([, value]) => value.trim()),
+  ).toString();
+  const talentPath = `/talents/${query ? `?${query}` : ''}`;
+  const { data: talentData, loading: talentsLoading, error: talentsError } = useResource(
+    talentsOnly ? talentPath : null,
+    token,
+  );
+  const { data, loading, error, setData } = useResource(
+    talentsOnly ? null : '/participations/',
+    token,
+  );
+  const items = (data || []).filter((item) => item.status === 'Submetido');
+  const title = talentsOnly ? 'Encontre talentos autorizados.' : 'Avalie entregas e compartilhe feedback.';
   const [actionError] = useState('');
+  const submitSearch = (event) => {
+    event.preventDefault();
+    setAppliedFilters(filters);
+  };
   return (
     <div className="page-stack">
       <SectionTitle eyebrow={talentsOnly ? 'POTENCIAL EM AÇÃO' : 'AVALIAÇÃO E FEEDBACK'} title={talentsOnly ? title : 'Entregas recebidas.'} description={talentsOnly ? 'Estudantes que demonstraram suas habilidades nas soluções.' : 'Analise as soluções dos participantes e ajude cada talento a crescer.'} />
       <ErrorMessage>{actionError}</ErrorMessage>
-      {loading ? <Loading /> : error ? <PageLoadError error={error} /> : items.length ? <div className="talent-list">{items.map((item) => <TalentReviewCard key={item.id} participation={item} token={token} talentsOnly={talentsOnly} setData={setData} />)}</div>
-        : <EmptyState icon={talentsOnly ? Sparkles : FileCheck2} title={talentsOnly ? 'Talentos avaliados aparecem aqui' : 'Nenhuma entrega para avaliar'} description={talentsOnly ? 'Depois de avaliar uma entrega, você poderá revisitar o perfil do participante.' : 'As entregas enviadas pelos estudantes serão listadas aqui.'} />}
+      {talentsOnly ? <>
+        <form className="talent-search content-card" onSubmit={submitSearch} aria-label="Buscar perfis públicos de estudantes">
+          <Field label="Nome, curso ou competência" value={filters.q} onChange={(event) => setFilters({ ...filters, q: event.target.value })} />
+          <Field label="Área de interesse" value={filters.area} onChange={(event) => setFilters({ ...filters, area: event.target.value })} />
+          <Field label="Competência" value={filters.competencia} onChange={(event) => setFilters({ ...filters, competencia: event.target.value })} />
+          <Button type="submit"><Search size={16} /> Buscar perfis</Button>
+        </form>
+        {talentsLoading ? <Loading /> : talentsError ? <PageLoadError error={talentsError} /> : talentData?.length ? <div className="talent-list">{talentData.map((profile) => <PublicTalentCard key={profile.id} profile={profile} token={token} />)}</div>
+          : <EmptyState icon={Sparkles} title="Nenhum perfil público encontrado" description="A busca só apresenta estudantes que autorizaram a consulta empresarial." />}
+      </> : loading ? <Loading /> : error ? <PageLoadError error={error} /> : items.length ? <div className="talent-list">{items.map((item) => <TalentReviewCard key={item.id} participation={item} token={token} talentsOnly={false} setData={setData} />)}</div>
+        : <EmptyState icon={FileCheck2} title="Nenhuma entrega para avaliar" description="As entregas enviadas pelos estudantes serão listadas aqui." />}
     </div>
+  );
+}
+
+function PublicTalentCard({ profile, token }) {
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sendInvite = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setNotice('');
+    try {
+      await apiPost(`/talents/${profile.id}/interest/`, { mensagem: message }, token);
+      setInviteOpen(false);
+      setNotice('Convite enviado.');
+    } catch (reason) {
+      setNotice(reason.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <article className="talent-card">
+      <div className="talent-card-top"><span className="avatar talent-avatar">{initials(profile.nome)}</span><div className="talent-identity"><h2>{profile.nome}</h2><p>{profile.curso} · {profile.instituicao}</p></div></div>
+      {profile.area_interesse && <p className="talent-area">{profile.area_interesse}</p>}
+      {profile.biografia && <p className="talent-bio">{profile.biografia}</p>}
+      <div className="skill-cloud">{(profile.competencias || []).map((skill) => <span className="skill-chip" key={skill}>{skill}</span>)}</div>
+      <div className="talent-card-actions"><Button variant="outline" onClick={() => setInviteOpen(!inviteOpen)}>{inviteOpen ? 'Cancelar' : 'Enviar convite profissional'} <HeartHandshake size={16} /></Button></div>
+      {notice && <p role="status" className="inline-status">{notice}</p>}
+      {inviteOpen && <form className="inline-review-form" onSubmit={sendInvite}><Field label={`Mensagem para ${profile.nome}`} as="textarea" rows={3} required value={message} onChange={(event) => setMessage(event.target.value)} /><Button type="submit" disabled={busy}>{busy ? 'Enviando...' : 'Enviar convite'} <Send size={16} /></Button></form>}
+    </article>
   );
 }
 
@@ -811,10 +934,13 @@ function TalentReviewCard({ participation, token, talentsOnly, setData }) {
     setBusy(true);
     setError('');
     try {
-      const payload = { nota: form.nota, feedback: form.feedback };
+      const payload = {
+        nota: form.nota,
+        feedback: form.feedback,
+        competencias: form.competencias.split(',').map((value) => value.trim()).filter(Boolean),
+      };
       if (form.reconhecimento_tipo) {
         payload.reconhecimento_tipo = form.reconhecimento_tipo;
-        payload.competencias = form.competencias.split(',').map((value) => value.trim()).filter(Boolean);
       }
       const updated = await apiPost(`/participations/${participation.id}/evaluate/`, payload, token);
       setData((items) => items.map((item) => item.id === updated.id ? updated : item));
@@ -847,9 +973,10 @@ function TalentReviewCard({ participation, token, talentsOnly, setData }) {
       <div className="skill-cloud">{(student.competencias || []).map((skill) => <span className="skill-chip" key={skill}>{skill}</span>)}</div>
       {evaluation && <div className="evaluation-summary"><span className="evaluation-score"><Star size={16} /> {evaluation.nota}</span><p>{evaluation.feedback}</p></div>}
       <ErrorMessage>{error}</ErrorMessage>
-      {!talentsOnly && !evaluation && <div className="talent-card-actions"><Button variant="outline" onClick={() => setShowForm(!showForm)}>{showForm ? 'Fechar avaliação' : 'Avaliar entrega'} <ArrowRight size={16} /></Button></div>}
+      {!talentsOnly && !evaluation && participation.avaliacao_disponivel && <div className="talent-card-actions"><Button variant="outline" onClick={() => setShowForm(!showForm)}>{showForm ? 'Fechar avaliação' : 'Avaliar entrega'} <ArrowRight size={16} /></Button></div>}
+      {!talentsOnly && !evaluation && !participation.avaliacao_disponivel && <p className="form-guidance">Avaliação disponível após {formatDate(participation.desafio?.data_encerramento)}.</p>}
       {talentsOnly && evaluation && <div className="talent-card-actions"><Button variant="outline" onClick={() => setInvite(!invite)}>{invite ? 'Cancelar' : 'Demonstrar interesse'} <HeartHandshake size={16} /></Button></div>}
-      {showForm && <form className="inline-review-form" onSubmit={submitEvaluation}><div className="form-row"><Field label="Nota de 0 a 10" type="number" min="0" max="10" step="0.01" required value={form.nota} onChange={(event) => setForm({ ...form, nota: event.target.value })} /><SelectField label="Reconhecimento (opcional)" value={form.reconhecimento_tipo} onChange={(event) => setForm({ ...form, reconhecimento_tipo: event.target.value })} options={[{ value: '', label: 'Sem reconhecimento' }, { value: 'Badge', label: 'Badge' }, { value: 'Certificado', label: 'Certificado' }]} /></div><Field label="Feedback" as="textarea" rows={3} required placeholder="Compartilhe pontos fortes e oportunidades de melhoria." value={form.feedback} onChange={(event) => setForm({ ...form, feedback: event.target.value })} />{form.reconhecimento_tipo && <Field label="Competências reconhecidas" placeholder="Python, Análise de dados" value={form.competencias} onChange={(event) => setForm({ ...form, competencias: event.target.value })} />}<Button type="submit" disabled={busy}>{busy ? 'Salvando...' : 'Enviar avaliação'} <Send size={16} /></Button></form>}
+      {showForm && <form className="inline-review-form" onSubmit={submitEvaluation}><div className="form-row"><Field label="Nota de 0 a 10" type="number" min="0" max="10" step="0.01" required value={form.nota} onChange={(event) => setForm({ ...form, nota: event.target.value })} /><SelectField label="Reconhecimento adicional" value={form.reconhecimento_tipo} onChange={(event) => setForm({ ...form, reconhecimento_tipo: event.target.value })} options={[{ value: '', label: 'Badge automático a partir de 7,00' }, { value: 'Certificado', label: 'Certificado (nota mínima 7,00)' }]} /></div><Field label="Feedback" as="textarea" rows={3} required placeholder="Compartilhe pontos fortes e oportunidades de melhoria." value={form.feedback} onChange={(event) => setForm({ ...form, feedback: event.target.value })} /><Field label="Competências demonstradas" placeholder="Python, Análise de dados" value={form.competencias} onChange={(event) => setForm({ ...form, competencias: event.target.value })} /><Button type="submit" disabled={busy}>{busy ? 'Salvando...' : 'Enviar avaliação'} <Send size={16} /></Button></form>}
       {invite && <form className="inline-review-form" onSubmit={submitInvite}><Field label="Mensagem do convite" as="textarea" rows={3} required placeholder="Conte ao estudante por que você gostaria de conversar." value={inviteText} onChange={(event) => setInviteText(event.target.value)} /><Button type="submit" disabled={busy}>{busy ? 'Enviando...' : 'Enviar convite'} <Send size={16} /></Button></form>}
     </article>
   );
@@ -893,6 +1020,7 @@ export function ProfilePage() {
       <form className="content-card profile-card" onSubmit={save}>
         <div className="profile-heading"><span className={`avatar profile-avatar ${company ? 'avatar-company' : ''}`}>{company ? <Building2 size={23} /> : initials(user?.nome)}</span><span><strong>{company ? data.razao_social || user?.nome : user?.nome}</strong><small>{user?.email}</small></span></div>
         <div className="profile-fields">{fields.map(([key, label]) => <Field key={key} label={label} as={key === 'descricao' || key === 'biografia' ? 'textarea' : undefined} rows={key === 'descricao' || key === 'biografia' ? 4 : undefined} value={form[key] ?? ''} onChange={(event) => setForm({ ...form, [key]: event.target.value })} />)}</div>
+        {!company && <label className="visibility-toggle"><input type="checkbox" checked={Boolean(form.perfil_publico)} onChange={(event) => setForm({ ...form, perfil_publico: event.target.checked })} /><span><strong>Autorizar empresas a encontrar meu perfil</strong><small>Desativado por padrão. Quando desativado, seus dados não aparecem na busca empresarial e convites diretos ficam bloqueados.</small></span></label>}
         <ErrorMessage>{feedback}</ErrorMessage>
         <Button type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar alterações'} <Check size={16} /></Button>
       </form>
